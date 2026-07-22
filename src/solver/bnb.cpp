@@ -4,6 +4,8 @@
 // nd. ev_ub maximizes EV over that superset. Hence profit_ub/roi_ub are true upper
 // bounds, and pruning only when BOTH boards cannot improve never discards a true
 // top-K member. Exactness is proven empirically by brute-force equivalence tests.
+// Pruning uses STRICT < against board floors: a bound exactly equal to a floor may
+// still hide an equal-key leaf that wins the lexicographic tie-break.
 #include "solver/bnb.hpp"
 #include <algorithm>
 #include "kernel/eval.hpp"
@@ -88,7 +90,7 @@ void dfs(Ctx& c, size_t pool_i, size_t idx, int taken, int64_t cost, double norm
     const double ev_ub = c.steps.max_in(nd_lo, nd_hi);
     const double profit_ub = ev_ub - static_cast<double>(cost_lb);
     const double roi_ub = ev_ub / static_cast<double>(cost_lb) - 1.0;
-    if (profit_ub <= c.ev_board.floor() && roi_ub <= c.roi_board.floor()) {
+    if (profit_ub < c.ev_board.floor() && roi_ub < c.roi_board.floor()) {
         ++c.stats.pruned;
         return;
     }

@@ -1,7 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
+#include "bench/synthgen.hpp"
 #include "core/snapshot.hpp"
 #include "solver/bnb.hpp"
 #include "solver/brute.hpp"
+#include "solver/splits.hpp"
 using namespace tus;
 
 namespace {
@@ -47,5 +49,26 @@ TEST_CASE("bnb stats sanity + node budget caps") {
         SolveStats st;
         bnb_solve_split(s, sp, ev, roi, st, /*node_budget=*/2);
         REQUIRE(st.capped);
+    }
+}
+
+TEST_CASE("bnb equals brute on 20 random small synthetic instances") {
+    for (uint64_t seed = 1; seed <= 20; ++seed) {
+        SynthParams p;
+        p.seed = seed;
+        p.collections = 2;
+        p.skins_per_col = 2;
+        p.listings_per_skin = 3; // pools of 6 — brute-forceable
+        Snapshot s = load_snapshot_from_string(synth_snapshot_json(p).dump());
+        auto splits = enumerate_splits(s, 4, 2); // 4-slot contracts
+        REQUIRE(!splits.empty());
+        for (const auto& sp : splits) {
+            TopK bev(8), broi(8), xev(8), xroi(8); // fresh boards per split
+            brute_solve_split(s, sp, bev, broi);
+            SolveStats st;
+            bnb_solve_split(s, sp, xev, xroi, st);
+            require_boards_equal(bev, xev);
+            require_boards_equal(broi, xroi);
+        }
     }
 }

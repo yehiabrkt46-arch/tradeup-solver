@@ -42,9 +42,14 @@ EvSteps build_evsteps(const Snapshot& s,
     EvSteps steps;
     steps.lo_ = brks;
     steps.ev_.reserve(brks.size());
-    for (const double nd : brks) {
-        // bands are [lo,hi): a segment's LEFT EDGE carries the segment's condition,
-        // so evaluating exactly at each breakpoint yields each segment's EV.
+    for (size_t bi = 0; bi < brks.size(); ++bi) {
+        // Sample each segment at its MIDPOINT: sampling exactly at a breakpoint is
+        // FP-fragile (output_float may reconstruct a float one ulp below the wear
+        // boundary the breakpoint was solved for, yielding the wrong band for the
+        // whole segment and a non-admissible EV bound). The midpoint is interior by
+        // half the segment width, so band classification is robust.
+        const double hi = (bi + 1 < brks.size()) ? brks[bi + 1] : 1.0;
+        const double nd = 0.5 * (brks[bi] + hi);
         double ev = 0.0;
         for (const auto& [col, cnt] : split) {
             const auto& outs = s.outcomes_by_col.at(col);
