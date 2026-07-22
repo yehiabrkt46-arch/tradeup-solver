@@ -1,0 +1,26 @@
+{
+  "meta": {"schema_version": 1, "source": "synthetic", "exported_at": "2026-07-22T00:00:00Z"},
+  "collections": [{"id": 0, "name": "Col A"}, {"id": 1, "name": "Col B"}],
+  "inputs": [
+    {"id": 0, "name": "A One", "collection_id": 0, "min_float": 0.00, "max_float": 1.00},
+    {"id": 1, "name": "A Two", "collection_id": 0, "min_float": 0.06, "max_float": 0.80},
+    {"id": 2, "name": "B One", "collection_id": 1, "min_float": 0.00, "max_float": 0.50},
+    {"id": 3, "name": "B Two", "collection_id": 1, "min_float": 0.10, "max_float": 0.90}
+  ],
+  "outcomes": [
+    {"id": 100, "name": "A Out", "collection_id": 0, "min_float": 0.00, "max_float": 0.70,
+     "values": {"Factory New": 90000, "Minimal Wear": 60000, "Field-Tested": 30000, "Well-Worn": 20000, "Battle-Scarred": 10000}},
+    {"id": 101, "name": "B Out Hi", "collection_id": 1, "min_float": 0.05, "max_float": 0.65,
+     "values": {"Factory New": 150000, "Minimal Wear": 80000, "Field-Tested": 40000}},
+    {"id": 102, "name": "B Out Lo", "collection_id": 1, "min_float": 0.00, "max_float": 1.00,
+     "values": {"Field-Tested": 5000, "Battle-Scarred": 2000}}
+  ],
+  "listings": [
+    {"id": 1000, "skin_id": 0, "float_value": 0.10, "price_cents": 500},
+    {"id": 1001, "skin_id": 0, "float_value": 0.20, "price_cents": 450},
+    {"id": 1002, "skin_id": 1, "float_value": 0.30, "price_cents": 600},
+    {"id": 1003, "skin_id": 2, "float_value": 0.05, "price_cents": 700},
+    {"id": 1004, "skin_id": 2, "float_value": 0.25, "price_cents": 400},
+    {"id": 1005, "skin_id": 3, "float_value": 0.50, "price_cents": 300}
+  ]
+}
