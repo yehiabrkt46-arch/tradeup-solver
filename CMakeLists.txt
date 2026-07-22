@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.25)
+project(tradeup_solver CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(MSVC)
+  add_compile_options(/W4 /permissive-)
+else()
+  add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+include(FetchContent)
+FetchContent_Declare(json URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz)
+FetchContent_Declare(Catch2 GIT_REPOSITORY https://github.com/catchorg/Catch2.git GIT_TAG v3.5.2)
+FetchContent_MakeAvailable(json Catch2)
+
+add_library(tus_lib
+  src/core/snapshot.cpp
+  src/kernel/eval.cpp
+  src/solver/evsteps.cpp
+  src/solver/brute.cpp
+  src/solver/splits.cpp
+  src/solver/bnb.cpp
+  src/solver/solve.cpp
+  bench/synthgen.cpp
+)
+target_include_directories(tus_lib PUBLIC src bench)
+target_link_libraries(tus_lib PUBLIC nlohmann_json::nlohmann_json)
+
+add_executable(tus src/cli/main.cpp)
+target_link_libraries(tus PRIVATE tus_lib)
+
+enable_testing()
+file(GLOB TEST_SRC tests/test_*.cpp)
+add_executable(tus_tests ${TEST_SRC})
+target_link_libraries(tus_tests PRIVATE tus_lib Catch2::Catch2WithMain)
+add_test(NAME all COMMAND tus_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
