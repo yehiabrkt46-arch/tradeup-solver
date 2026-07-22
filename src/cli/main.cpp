@@ -1,1 +1,128 @@
-int main() { return 0; }
+#include <chrono>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <nlohmann/json.hpp>
+#include "bench/synthgen.hpp"
+#include "core/snapshot.hpp"
+#include "solver/brute.hpp"
+#include "solver/solve.hpp"
+
+using namespace tus;
+using nlohmann::json;
+
+namespace {
+
+json row_json(const Row& r) {
+    json parts = json::array();
+    for (auto& [col, cnt] : r.split) parts.push_back({{"collection", col}, {"count", cnt}});
+    return {{"listing_ids", r.listing_ids},
+            {"split", parts},
+            {"cost_cents", r.result.cost_cents},
+            {"ev_cents", r.result.ev_cents},
+            {"profit_cents", r.result.profit_cents},
+            {"roi", r.result.roi},
+            {"avg_norm", r.result.avg_norm}};
+}
+
+int cmd_solve(int argc, char** argv) {
+    std::string in, out = "boards.json";
+    Options opt;
+    for (int i = 2; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--top-k")) opt.top_k = std::stoul(argv[++i]);
+        else if (!std::strcmp(argv[i], "--max-collections")) opt.max_collections = std::stoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--slots")) opt.n_slots = std::stoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--node-budget")) opt.node_budget_per_split = std::stoull(argv[++i]);
+        else if (!std::strcmp(argv[i], "--out")) out = argv[++i];
+        else in = argv[i];
+    }
+    if (in.empty()) {
+        std::cerr << "usage: tus solve <snapshot.json> [--top-k N] [--max-collections N] "
+                     "[--slots N] [--node-budget N] [--out F]\n";
+        return 2;
+    }
+    Snapshot s = load_snapshot(in);
+    const auto t0 = std::chrono::steady_clock::now();
+    Boards b = solve(s, opt);
+    const double secs =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    json ev = json::array(), roi = json::array();
+    for (auto& r : b.by_ev) ev.push_back(row_json(r));
+    for (auto& r : b.by_roi) roi.push_back(row_json(r));
+    json doc = {{"by_ev", ev},
+                {"by_roi", roi},
+                {"stats",
+                 {{"nodes", b.stats.nodes}, {"leaves", b.stats.leaves},
+                  {"pruned", b.stats.pruned}, {"splits", b.splits_total},
+                  {"capped", b.stats.capped}, {"capped_splits", b.capped_splits},
+                  {"wall_secs", secs}}}};
+    std::ofstream(out) << doc.dump(1);
+    std::cout << "splits=" << b.splits_total << " nodes=" << b.stats.nodes
+              << " leaves=" << b.stats.leaves << " wall=" << secs << "s"
+              << (b.stats.capped ? " [CAPPED — NOT EXACT]" : " [exact]") << "\n";
+    return 0;
+}
+
+int cmd_gen(int argc, char** argv) {
+    SynthParams p;
+    std::string out = "synth.json";
+    for (int i = 2; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--seed")) p.seed = std::stoull(argv[++i]);
+        else if (!std::strcmp(argv[i], "--collections")) p.collections = std::stoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--skins-per-col")) p.skins_per_col = std::stoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--listings-per-skin")) p.listings_per_skin = std::stoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--outcomes-per-col")) p.outcomes_per_col = std::stoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--out")) out = argv[++i];
+    }
+    std::ofstream(out) << synth_snapshot_json(p).dump(1);
+    std::cout << "wrote " << out << "\n";
+    return 0;
+}
+
+int cmd_verify(int argc, char** argv) {
+    Options opt;
+    opt.top_k = 20;
+    std::string in;
+    for (int i = 2; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--slots")) opt.n_slots = std::stoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--max-collections")) opt.max_collections = std::stoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--top-k")) opt.top_k = std::stoul(argv[++i]);
+        else in = argv[i];
+    }
+    if (in.empty()) {
+        std::cerr << "usage: tus verify <snapshot.json> [--slots N] [--max-collections N] [--top-k N]\n";
+        return 2;
+    }
+    Snapshot s = load_snapshot(in);
+    auto splits = enumerate_splits(s, opt.n_slots, opt.max_collections);
+    TopK bev(opt.top_k), broi(opt.top_k), xev(opt.top_k), xroi(opt.top_k);
+    for (auto& sp : splits) {
+        brute_solve_split(s, sp, bev, broi);
+        SolveStats st;
+        bnb_solve_split(s, sp, xev, xroi, st);
+    }
+    auto eq = [](TopK& a, TopK& b) {
+        auto ra = a.sorted_desc(), rb = b.sorted_desc();
+        if (ra.size() != rb.size()) return false;
+        for (size_t i = 0; i < ra.size(); ++i)
+            if (ra[i].listing_ids != rb[i].listing_ids || ra[i].key != rb[i].key) return false;
+        return true;
+    };
+    const bool ok = eq(bev, xev) && eq(broi, xroi);
+    std::cout << (ok ? "VERIFY OK: bnb == brute force\n" : "VERIFY FAIL\n");
+    return ok ? 0 : 1;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        std::cerr << "usage: tus <solve|gen|verify> ...\n";
+        return 2;
+    }
+    if (!std::strcmp(argv[1], "solve")) return cmd_solve(argc, argv);
+    if (!std::strcmp(argv[1], "gen")) return cmd_gen(argc, argv);
+    if (!std::strcmp(argv[1], "verify")) return cmd_verify(argc, argv);
+    std::cerr << "unknown command\n";
+    return 2;
+}

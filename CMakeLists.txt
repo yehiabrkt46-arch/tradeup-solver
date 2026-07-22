@@ -23,7 +23,7 @@ add_library(tus_lib
   src/solver/solve.cpp
   bench/synthgen.cpp
 )
-target_include_directories(tus_lib PUBLIC src bench)
+target_include_directories(tus_lib PUBLIC src bench ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(tus_lib PUBLIC nlohmann_json::nlohmann_json)
 
 add_executable(tus src/cli/main.cpp)
