@@ -71,32 +71,48 @@ listings). On every one of the five tiers, **all 50 of the solver's
 top-50 recipes were combos the heuristic never generated** (250/250
 never enumerated; 0/250 overlap).
 
-### Consumer → Industrial
+Tier notes: on Consumer the scope-matched heuristic's best candidate
+**loses money** while the solver finds profitable contracts. On Classified
+the solver's 7.9%-ROI winner (a $49 contract) was never enumerated by the
+heuristic, while the heuristic's best EV$ find edges the budget-capped
+solver by 14% — a budget/M4 gap, not a structural one.
 
-| Metric | Exact (capped) | Heuristic (≤2 col) | Heuristic (any) |
-|---|---|---|---|
-| Best profit | **+$0.21** | −$0.02 | $0.81 |
-| Best ROI | **+3.7%** | −4.4% | 17.0% |
-| Top-50 overlap | — | 0 / 50 | 0 / 50 |
-| Exact top-50 never enumerated by heuristic | 50 / 50 | | |
+### All five tiers (heuristic unrestricted — its full 1–10-collection range)
 
-Within its scope the solver finds *profitable* contracts where the
-scope-matched heuristic's best candidate **loses money** — the shape-grid
-generator never enumerated a single one of the solver's top 50 sets.
+The heuristic freely mixes collections via its filler frontier; the exact
+runs cover ≤2 collections. Outside matched scope the comparison is
+coverage-vs-coverage, not head-to-head on the same space:
 
-### Classified → Covert
+| Tier | Best profit: exact (≤2 col) | heuristic (any) | Best ROI: exact (≤2 col) | heuristic (any) |
+|---|---|---|---|---|
+| Consumer → Industrial | $0.21 | $0.81 | 3.7% | 17.0% |
+| Industrial → Mil-Spec | **$1.78** | $1.40 | 14.5% | 33.7% |
+| Mil-Spec → Restricted | $0.90 | $2.78 | 39.9% | 50.1% |
+| Restricted → Classified | $0.74 | $2.44 | 11.4% | 13.5% |
+| Classified → Covert | $3.88 | **$4.49** | **7.9%** | 6.8% |
 
-| Metric | Exact (capped) | Heuristic (≤2 col) | Heuristic (any) |
-|---|---|---|---|
-| Best profit | $3.88 | **$4.49** | $4.49 |
-| Best ROI | **+7.9%** | +6.8% | +6.8% |
-| Top-50 overlap | — | 0 / 50 | 0 / 50 |
-| Exact top-50 never enumerated by heuristic | 50 / 50 | | |
+Every unrestricted heuristic win above comes from 3–10-collection mixes —
+regions the ≤2-collection exact runs were never asked to search. Where the
+heuristic's best is itself a ≤2-collection combo (Industrial profit,
+Classified both boards), the scope-matched numbers apply and the solver
+takes 3 of those 4 cells.
 
-Mixed: the solver wins the ROI board (its 7.9% winner — a $49 contract —
-was never enumerated by the heuristic), while the heuristic's best EV$ find
-edges out the budget-capped solver by 14%. A larger budget (or the M4
-improvements) closes that gap; the budget here spent under 4 minutes.
+### Search effort per tier
+
+| Tier | Heuristic combos | Exact full evals | Exact bound checks | Exact wall |
+|---|---|---|---|---|
+| Consumer | 24,720 | 1.72M | 1.88B | 98 s |
+| Industrial | 25,398 | 1.98M | 1.98B | 87 s |
+| Mil-Spec | 34,352 | 15.2M | 9.24B | 441 s |
+| Restricted | 31,952 | 5.81M | 7.80B | 249 s |
+| Classified | 39,006 | 4.10M | 4.83B | 189 s |
+
+The heuristic's full candidate set evaluates in ~14 s of pure Python under
+the same value table (measured, Consumer); the solver's runs evaluate
+70–440× more complete recipes plus billions of bound computations at
+~19–31M nodes/s on one thread. In production the Python pass additionally
+spends its time in per-outcome DB pricing (~an hour per full sweep) — the
+snapshot interface removes that entirely.
 
 ## Takeaways
 
@@ -107,7 +123,7 @@ improvements) closes that gap; the budget here spent under 4 minutes.
 2. **Depth-first budgeted search has an exploration-order weakness.** With
    pools sorted by price, a capped DFS spends its budget in the
    cheapest-corner of each split. It still beats the heuristic in-scope on
-   3 of 4 boards, but value-ordered exploration (M4) is the obvious next
+   7 of 10 boards, but value-ordered exploration (M4) is the obvious next
    win — as is dominance pruning, which on 3-cent consumer pools should
    collapse most of the search space outright.
 3. **The heuristic's edge is scope, not precision.** Its unrestricted wins
