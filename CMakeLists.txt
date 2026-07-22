@@ -29,6 +29,13 @@ target_link_libraries(tus_lib PUBLIC nlohmann_json::nlohmann_json)
 add_executable(tus src/cli/main.cpp)
 target_link_libraries(tus PRIVATE tus_lib)
 
+# B&B skip-chains recurse once per pool item; real pools reach thousands of
+# listings, overflowing the 1 MB MSVC default stack. 16 MB covers any realistic
+# pool until the M4 iterative-DFS rewrite.
+if(MSVC)
+  target_link_options(tus PRIVATE /STACK:16777216)
+endif()
+
 enable_testing()
 file(GLOB TEST_SRC tests/test_*.cpp)
 add_executable(tus_tests ${TEST_SRC})

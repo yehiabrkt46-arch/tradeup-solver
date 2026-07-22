@@ -120,9 +120,14 @@ int main(int argc, char** argv) {
         std::cerr << "usage: tus <solve|gen|verify> ...\n";
         return 2;
     }
-    if (!std::strcmp(argv[1], "solve")) return cmd_solve(argc, argv);
-    if (!std::strcmp(argv[1], "gen")) return cmd_gen(argc, argv);
-    if (!std::strcmp(argv[1], "verify")) return cmd_verify(argc, argv);
+    try {
+        if (!std::strcmp(argv[1], "solve")) return cmd_solve(argc, argv);
+        if (!std::strcmp(argv[1], "gen")) return cmd_gen(argc, argv);
+        if (!std::strcmp(argv[1], "verify")) return cmd_verify(argc, argv);
+    } catch (const std::exception& e) {
+        std::cerr << "error: " << e.what() << "\n";
+        return 1;
+    }
     std::cerr << "unknown command\n";
     return 2;
 }
