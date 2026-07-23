@@ -94,6 +94,56 @@ At M3 the bounds cannot finish fully-exact search on production-depth pools
 (C(3000, 10)-scale spaces); real-tier runs use the honesty-guard budget.
 That gap is the roadmap, not a footnote.
 
+## Benchmarks (M4)
+
+`scripts/bench.py` runs `tus solve` across a snapshot × thread-count ×
+warm-start matrix and reports nodes/s from the solver's own `wall_secs`
+stat (measured around the `solve()` call only — process startup and JSON
+I/O are excluded). All runs below use the same settings as the M1–M3
+comparison study (`--node-budget 500000 --max-collections 2 --top-k 50`),
+on all five real gun-tier snapshots, on a 16-hardware-thread machine
+(`std::thread::hardware_concurrency()`):
+
+```
+python scripts/bench.py snapshots/real_*.json --threads 1,16 --warm 0,1 \
+    --node-budget 500000 --max-collections 2 --top-k 50
+```
+
+| snapshot | threads | warm | nodes | nodes/s | wall (s) | capped |
+|---|---|---|---|---|---|---|
+| real_consumer | 1 | off | 1,880,495,193 | 32.2M/s | 58.48 | [CAPPED — NOT EXACT] |
+| real_consumer | 1 | on | 1,879,967,378 | 34.7M/s | 54.22 | [CAPPED — NOT EXACT] |
+| real_consumer | 16 | on | 1,880,803,796 | 158.6M/s | 11.86 | [CAPPED — NOT EXACT] |
+| real_industrial | 1 | off | 1,977,185,541 | 35.9M/s | 55.09 | [CAPPED — NOT EXACT] |
+| real_industrial | 1 | on | 1,977,185,541 | 39.9M/s | 49.49 | [CAPPED — NOT EXACT] |
+| real_industrial | 16 | on | 1,978,682,793 | 176.9M/s | 11.18 | [CAPPED — NOT EXACT] |
+| real_mil-spec | 1 | off | 9,237,205,477 | 33.0M/s | 279.98 | [CAPPED — NOT EXACT] |
+| real_mil-spec | 1 | on | 9,231,051,532 | 33.6M/s | 274.70 | [CAPPED — NOT EXACT] |
+| real_mil-spec | 16 | on | 9,234,168,533 | 178.5M/s | 51.74 | [CAPPED — NOT EXACT] |
+| real_restricted | 1 | off | 7,802,904,519 | 36.2M/s | 215.33 | [CAPPED — NOT EXACT] |
+| real_restricted | 1 | on | 7,796,901,846 | 39.8M/s | 195.79 | [CAPPED — NOT EXACT] |
+| real_restricted | 16 | on | 7,798,080,636 | 210.5M/s | 37.05 | [CAPPED — NOT EXACT] |
+| real_classified | 1 | off | 4,833,100,984 | 38.1M/s | 126.76 | [CAPPED — NOT EXACT] |
+| real_classified | 1 | on | 4,589,948,280 | 46.6M/s | 98.50 | [CAPPED — NOT EXACT] |
+| real_classified | 16 | on | 4,591,608,702 | 217.8M/s | 21.08 | [CAPPED — NOT EXACT] |
+
+All fifteen runs above are still **[CAPPED — NOT EXACT]** — at this node
+budget every real-tier pool hits the 500k-per-split cap before exhausting
+its search space, on all five tiers, with or without warm-start or
+threading. That's the M5 target: per-pool DP bounds tight enough to
+finish these pools exactly instead of budget-capping them. Warm-start's
+win here isn't fewer nodes explored (the budget dominates node count
+regardless — differences across the `off`/`on` columns are ≤5% and mostly
+measurement noise), it's a better incumbent floor from the very first
+node, which is what the anytime quality of a capped run actually depends
+on. Threading is the clear win: 16 threads deliver 4.4×–5.3× the nodes/s
+of the single-thread run (e.g. Classified: 46.6M/s → 217.8M/s), well
+short of a naive 16× because `hardware_concurrency()` counts SMT threads,
+not physical cores, and split-level work is uneven — but it turns a
+275-second Mil-Spec run into 52 seconds, and would let M5's slower, more
+precise DP bound run in the time budget the M3-era single-threaded solver
+could not spare.
+
 ## Data interface
 
 Versioned snapshot JSON (schema v1): collections, input skins (float

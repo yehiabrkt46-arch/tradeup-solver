@@ -37,13 +37,14 @@ int cmd_solve(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--slots")) opt.n_slots = std::stoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--node-budget")) opt.node_budget_per_split = std::stoull(argv[++i]);
         else if (!std::strcmp(argv[i], "--threads")) opt.threads = std::stoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--warm")) opt.warm_start_enabled = std::stoi(argv[++i]) != 0;
         else if (!std::strcmp(argv[i], "--out")) out = argv[++i];
         else in = argv[i];
     }
     opt.threads = std::max(1, opt.threads);
     if (in.empty()) {
         std::cerr << "usage: tus solve <snapshot.json> [--top-k N] [--max-collections N] "
-                     "[--slots N] [--node-budget N] [--threads N] [--out F]\n";
+                     "[--slots N] [--node-budget N] [--threads N] [--warm 0|1] [--out F]\n";
         return 2;
     }
     Snapshot s = load_snapshot(in);
