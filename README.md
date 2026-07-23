@@ -144,6 +144,76 @@ not physical cores, and split-level work is uneven — but it turns a
 precise DP bound run in the time budget the M3-era single-threaded solver
 could not spare.
 
+### M5: DP bounds
+
+M5 adds an optional per-pool bucketed-DP completion bound (`--dp-buckets N`,
+`dpbound.hpp`/`.cpp`) as a second-line check run only after the existing M2
+cheapest-k/normalized-float bound fails to prune a node. The first version
+ran that check unconditionally at every surviving node; a `real_consumer`
+smoke test (dp_buckets=64) showed why that's the wrong default: **379.70s**
+wall vs the M4 baseline's 11.86s — a >30x slowdown — despite finding
+138,086,913 extra prunes (`dp_pruned`), because the O(B²) min-plus
+convolution's per-node cost overwhelms the pruning it buys at these pool
+sizes (tens to low hundreds of listings per pool). Two mitigations were then
+implemented: (1) a `dp_trigger` margin gate — the DP check now only runs when
+the M2 bound is already close to a board floor on whichever metric is
+keeping the node alive (see `near_margin()` in `bnb.cpp`), since gating can
+only *skip* a prune opportunity, never fabricate one, so it cannot affect
+exactness; (2) scratch-buffer reuse for the DP row/convolution (`dp_row_into`
+/ `minplus_conv_optimistic_into` in `dpbound.cpp`) to remove a per-node heap
+allocation. Tightening the gate helps, but not enough:
+
+| snapshot | dp_buckets | dp_trigger | nodes | dp_pruned | wall (s) | capped |
+|---|---|---|---|---|---|---|
+| real_consumer | 0 (M4 baseline) | n/a | 1,880,803,796 | 0 | 11.86 | [CAPPED — NOT EXACT] |
+| real_consumer | 64 | ungated (always-on) | 1,587,908,423 | 138,086,913 | 379.70 | [CAPPED — NOT EXACT] |
+| real_consumer | 64 | 0.25 (Options/CLI default) | 1,855,094,390 | 19,506,236 | 55.51 | [CAPPED — NOT EXACT] |
+| real_consumer | 64 | 0.1 | 1,865,323,137 | 13,061,970 | 34.13 | [CAPPED — NOT EXACT] |
+
+(threads=16, warm-start on, `--node-budget 500000 --max-collections 2
+--top-k 50`, measured at below-normal process priority on a shared
+interactive machine — wall-clock numbers only; `nodes`/`dp_pruned`/`capped`
+are priority-independent.)
+
+As the gate tightens from ungated → 0.25 → 0.1, `dp_pruned` and wall time
+both fall monotonically toward the DP-off baseline, exactly as expected —
+but even the tightest setting tested (0.1) is still ~2.9x the DP-off wall
+time. That's short of the "meaningfully beats baseline" bar this milestone
+set, so the sweep stops here rather than burning hours chasing a bound that
+is trending toward, not past, break-even: **default `dp_buckets` stays `0`
+(off)** in both `Options` (`solve.hpp`) and the CLI (`main.cpp`). This is a
+legitimate negative result, not a bug — the bound is admissible and does
+prune real nodes (13M–138M of them here), it just doesn't pay for itself yet
+at this pool-size regime. `--dp-buckets`, `--dp-trigger`, and
+`--dp-state-cap` remain available flags for future tuning (larger pools,
+cheaper per-bucket representations, or SIMD'd convolution could change this
+calculus) and are covered by their own equivalence tests
+(`tests/test_bnb.cpp`, `tests/test_dpbound.cpp`).
+
+## Performance
+
+M4's threading is the real win to date: 16 threads deliver 4.4x–5.3x the
+single-thread nodes/s across all five real-tier snapshots (e.g. Mil-Spec:
+275s → 52s), turning multi-minute capped runs into ones that fit comfortably
+in an interactive session; warm-start's contribution is a better incumbent
+floor from node one rather than fewer nodes explored under a fixed budget.
+M5's per-pool DP-grid bound is admissible and does prune real search nodes
+(up to 138M extra prunes observed on `real_consumer` at dp_buckets=64
+ungated) but its O(B²)-per-node convolution cost currently outweighs those
+savings at these pool sizes, even after margin-gating and scratch-buffer
+reuse cut it from a 32x slowdown to a 2.9x slowdown — still short of
+breaking even, so it ships disabled by default. All five real-tier
+snapshots remain **[CAPPED — NOT EXACT]** at the 500k-node-per-split budget
+used throughout this README; closing that gap is the open problem, not
+something M4/M5 solved. Admissibility argument, briefly: every bound here
+(`cost_lb`, `nd_lo`/`nd_hi`/`ev_ub` in M2; the bucketed DP cube in M5) is
+built by taking the actual cheapest/extremal completions available at each
+node and only ever *widening* — never narrowing — the set of costs/normalized-
+floats a real completion could achieve, so a prune (bound fails to beat a
+floor) can never discard a true top-K row; the full proofs are in the
+`bnb.cpp` and `dpbound.cpp` header comments and are checked directly by the
+brute-force equivalence tests (`test_bnb.cpp`, `test_dpbound.cpp`).
+
 ## Data interface
 
 Versioned snapshot JSON (schema v1): collections, input skins (float
