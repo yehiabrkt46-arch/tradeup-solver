@@ -2,6 +2,62 @@
 
 **Date:** 2026-07-23 · **Solver:** tradeup-solver M3 (single-threaded, budgeted B&B)
 
+## The short version (plain English)
+
+Both programs were given the same market data — real CS2 skin listings across
+five rarity tiers — and asked to find the most profitable trade-up contracts.
+Here's what happened, without the jargon.
+
+### Who found the better deal?
+
+| Tier | Better profit found by | Better ROI found by |
+|---|---|---|
+| Consumer → Industrial | Exact solver (+$0.21 vs −$0.02) | Exact solver (+3.7% vs −4.4%) |
+| Industrial → Mil-Spec | Exact solver ($1.78 vs $1.40) | Exact solver (14.5% vs 10.6%) |
+| Mil-Spec → Restricted | Exact solver ($0.90 vs $0.44) | Exact solver (39.9% vs 11.9%) |
+| Restricted → Classified | Python heuristic ($0.78 vs $0.74) | Python heuristic (11.7% vs 11.4%) |
+| Classified → Covert | Python heuristic ($4.49 vs $3.88) | Exact solver (+7.9% vs +6.8%) |
+
+(This is an apples-to-apples comparison: both programs restricted to trade-ups
+using 2 or fewer collections. The Python heuristic can also range wider, into
+3–10-collection mixes the exact solver wasn't asked to search in this study —
+that's a separate, not-head-to-head comparison covered further down.)
+
+### Did the two programs even find the same recipes?
+
+No. Of the exact solver's top 50 recipes in each tier, here's how many the
+Python heuristic also came up with:
+
+| Tier | Exact solver's top recipes | Also found by the Python heuristic |
+|---|---|---|
+| Consumer → Industrial | 50 | 0 |
+| Industrial → Mil-Spec | 50 | 0 |
+| Mil-Spec → Restricted | 50 | 0 |
+| Restricted → Classified | 50 | 0 |
+| Classified → Covert | 50 | 0 |
+| **Total** | **250** | **0** |
+
+The Python heuristic never generated any of these recipes to even consider
+them — it's not that it saw them and ranked them lower.
+
+### How long did each one take?
+
+| Tier | Exact solver (1 CPU core) | Python heuristic | Checked every possible combination? |
+|---|---|---|---|
+| Consumer → Industrial | 98 s | ~14 s* | No |
+| Industrial → Mil-Spec | 87 s | ~14 s* | No |
+| Mil-Spec → Restricted | 441 s | ~14 s* | No |
+| Restricted → Classified | 249 s | ~14 s* | No |
+| Classified → Covert | 189 s | ~14 s* | No |
+
+*The ~14-second figure was measured on the Consumer tier and is the one the
+source data gives as the reference speed for the heuristic; it isn't
+separately timed per tier.
+
+Neither program checked every possible combination — there are more
+combinations than atoms-in-a-lake scale numbers — so "best found" means best
+found within a fixed search effort, not a mathematical guarantee.
+
 ## Setup
 
 All five gun-tier live-market snapshots were exported from a production CS2

@@ -144,6 +144,23 @@ not physical cores, and split-level work is uneven — but it turns a
 precise DP bound run in the time budget the M3-era single-threaded solver
 could not spare.
 
+### In plain English
+
+The table below shows the same M4 runs in everyday terms. Using 16 CPU cores
+instead of 1 makes the search roughly 4–5 times faster — a run that took over
+4 minutes on Mil-Spec with one core finishes in under a minute with 16. Even
+with 16 cores, none of the five tiers finished checking every possible
+trade-up combination before hitting the solver's built-in search-effort
+limit — every time below is "best found so far," not a proven optimum.
+
+| Tier | Time with 1 CPU core | Time with 16 CPU cores | Finished checking everything? |
+|---|---|---|---|
+| Consumer | 54.22 s | 11.86 s | No |
+| Industrial | 49.49 s | 11.18 s | No |
+| Mil-Spec | 274.70 s | 51.74 s | No |
+| Restricted | 195.79 s | 37.05 s | No |
+| Classified | 98.50 s | 21.08 s | No |
+
 ### M5: DP bounds
 
 M5 adds an optional per-pool bucketed-DP completion bound (`--dp-buckets N`,
