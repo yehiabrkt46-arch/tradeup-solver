@@ -8,8 +8,10 @@
 // still hide an equal-key leaf that wins the lexicographic tie-break.
 #include "solver/bnb.hpp"
 #include <algorithm>
+#include <numeric>
 #include "kernel/eval.hpp"
 #include "kernel/floatmath.hpp"
+#include "solver/dpbound.hpp"
 #include "solver/evsteps.hpp"
 
 namespace tus {
@@ -47,7 +49,32 @@ struct Ctx {
     // comment near cas_max_into() below for the monotonicity safety argument.
     std::atomic<double>* ev_hint = nullptr;
     std::atomic<double>* roi_hint = nullptr;
+
+    // M5 DP-grid completion bound (see dpbound.hpp/.cpp). dp_B == 0 disables
+    // it entirely (M2 bound only, byte-for-byte the pre-M5 behavior).
+    int dp_B = 0;
+    double dp_delta = 0.0;
+    std::vector<char> pool_has_dp;              // per pool: full DpCube built?
+    std::vector<DpCube> pool_cube;               // valid only where pool_has_dp[p]
+    // suffix_S[p] = combined bound (min-plus convolved) for pools p+1..end,
+    // at their full `need` (i.e. committed to filling every later pool).
+    // suffix_S[np-1] is never read: dfs special-cases the last pool as
+    // C = R directly (no later pools => nothing to convolve with; see the
+    // "last pool: S = identity element -> C[.] = R[.]" note in dfs()).
+    std::vector<std::vector<int64_t>> suffix_S;
 };
+
+// Row for pool q at (idx=0, k=need) -- i.e. "commit to filling this pool
+// entirely" -- used only when building suffix_S. Real DP row when the pool
+// has a cube; otherwise the M2-style pseudo-row fallback (cheapest-k cost
+// spread across every bucket its [need*sfx_min_norm, need*sfx_max_norm]
+// interval touches).
+std::vector<int64_t> full_need_row(const Ctx& c, size_t q) {
+    const Pool& pq = c.pools[q];
+    if (c.pool_has_dp[q]) return dp_row(c.pool_cube[q], 0, pq.need);
+    return dp_pseudo_row(pq.cheapest_from(0, pq.need), pq.need * pq.sfx_min_norm[0],
+                         pq.need * pq.sfx_max_norm[0], c.dp_delta, c.dp_B);
+}
 
 // Raises target to val if val is higher, via a lock-free CAS-max loop. Safe to
 // call from multiple threads concurrently; only ever raises the shared value
@@ -123,6 +150,33 @@ void dfs(Ctx& c, size_t pool_i, size_t idx, int taken, int64_t cost, double norm
         return;
     }
 
+    // M5: second-line DP-grid completion bound. Only reached when M2 did NOT
+    // prune. R is this pool's own bucketed row at the current (idx, k); C
+    // folds in every later pool's precomputed suffix bound S[pool_i] via the
+    // same optimistic (widen-both-buckets) min-plus convolution used to build
+    // the D cubes themselves -- see dpbound.cpp for the admissibility proof.
+    // Last pool: there is no later-pool suffix to convolve with (S would be
+    // the identity element), so C = R directly rather than going through a
+    // generic conv-with-identity call (which would needlessly widen by one
+    // bucket for no reason -- see dpbound_test's pinned note on this).
+    if (c.dp_B > 0) {
+        const std::vector<int64_t> R =
+            c.pool_has_dp[pool_i]
+                ? dp_row(c.pool_cube[pool_i], static_cast<int>(idx), remaining_here)
+                : dp_pseudo_row(p.cheapest_from(idx, remaining_here),
+                                remaining_here * p.sfx_min_norm[idx],
+                                remaining_here * p.sfx_max_norm[idx], c.dp_delta, c.dp_B);
+        const std::vector<int64_t> C = (pool_i + 1 == c.pools.size())
+            ? R
+            : minplus_conv_optimistic(R, c.suffix_S[pool_i], c.dp_B);
+        const DpBoundResult dp = dp_bound_at(C, norm_sum, c.dp_delta, c.total_slots, cost, c.steps);
+        if (dp.profit_ub < ev_floor && dp.roi_ub < roi_floor) {
+            ++c.stats.dp_pruned;
+            ++c.stats.pruned;
+            return;
+        }
+    }
+
     // take items[idx]
     c.combo.push_back(p.items[idx]);
     dfs(c, pool_i, idx + 1, taken + 1, cost + p.items[idx]->price_cents, norm_sum + p.norm[idx]);
@@ -135,7 +189,8 @@ void dfs(Ctx& c, size_t pool_i, size_t idx, int taken, int64_t cost, double norm
 
 void bnb_solve_split(const Snapshot& s, const Split& split, TopK& ev_board,
                      TopK& roi_board, SolveStats& stats, uint64_t node_budget,
-                     std::atomic<double>* ev_hint, std::atomic<double>* roi_hint) {
+                     std::atomic<double>* ev_hint, std::atomic<double>* roi_hint,
+                     int dp_buckets, int64_t dp_state_cap) {
     Ctx c{s, split, {}, {}, ev_board, roi_board, stats, node_budget};
     c.ev_hint = ev_hint;
     c.roi_hint = roi_hint;
@@ -178,6 +233,56 @@ void bnb_solve_split(const Snapshot& s, const Split& split, TopK& ev_board,
             c.later_cost[p] = c.later_cost[p + 1] + q.cheapest_from(0, q.need);
             c.later_norm_min[p] = c.later_norm_min[p + 1] + q.need * q.sfx_min_norm[0];
             c.later_norm_max[p] = c.later_norm_max[p + 1] + q.need * q.sfx_max_norm[0];
+        }
+    }
+
+    // M5: build the DP-grid completion bound machinery, once per split,
+    // before any dfs() call touches it (read-only afterward -- safe to share
+    // across threads exactly like the M2 later_cost/later_norm_* arrays).
+    if (dp_buckets > 0 && np > 0) {
+        c.dp_B = dp_buckets;
+        // max_possible_norm_sum = total_slots * 1.0 (every norm in [0,1]).
+        c.dp_delta = static_cast<double>(c.total_slots) / static_cast<double>(dp_buckets);
+        c.pool_has_dp.assign(np, 0);
+        c.pool_cube.resize(np);
+
+        // Memory guard: states = n*(need+1)*B per pool, dp_state_cap total.
+        // Greedily grant full DP cubes largest-first until the cap is spent;
+        // the remaining pools fall back to the M2-style pseudo-row (still
+        // combinable via minplus_conv_optimistic, see full_need_row above).
+        std::vector<size_t> order(np);
+        std::iota(order.begin(), order.end(), size_t{0});
+        std::vector<int64_t> states(np);
+        for (size_t p = 0; p < np; ++p) {
+            states[p] = static_cast<int64_t>(c.pools[p].items.size()) *
+                       (c.pools[p].need + 1) * dp_buckets;
+        }
+        std::sort(order.begin(), order.end(),
+                 [&](size_t a, size_t b) { return states[a] > states[b]; });
+        int64_t budget = dp_state_cap;
+        for (size_t p : order) {
+            if (states[p] <= budget) {
+                const Pool& pool = c.pools[p];
+                std::vector<int64_t> price(pool.items.size());
+                for (size_t i = 0; i < pool.items.size(); ++i)
+                    price[i] = pool.items[i]->price_cents;
+                c.pool_cube[p] =
+                    build_dp_cube(price, pool.norm, pool.need, dp_buckets, c.dp_delta);
+                c.pool_has_dp[p] = 1;
+                budget -= states[p];
+            }
+        }
+
+        // suffix_S[p] = pools {p+1..np-1} combined at their full `need`.
+        // suffix_S[np-1] is left empty and never read (dfs special-cases the
+        // last pool as C = R directly).
+        c.suffix_S.assign(np, {});
+        if (np >= 2) {
+            c.suffix_S[np - 2] = full_need_row(c, np - 1);
+            for (size_t p = np - 2; p-- > 0;) {
+                c.suffix_S[p] =
+                    minplus_conv_optimistic(full_need_row(c, p + 1), c.suffix_S[p + 1], dp_buckets);
+            }
         }
     }
 

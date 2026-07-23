@@ -11,6 +11,8 @@ struct Options {
     uint64_t node_budget_per_split = 0; // 0 = unlimited (fully exact)
     bool warm_start_enabled = true;     // seed boards with cheapest leaf per split first
     int threads = 1;                    // split-level worker count (see solve.cpp)
+    int dp_buckets = 0;                 // 0 = off; M5 DP-grid completion bound bucket count
+    int64_t dp_state_cap = 64000000;    // per-split memory guard for DP cubes (see bnb.hpp)
 };
 
 struct Boards {

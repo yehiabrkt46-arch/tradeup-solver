@@ -71,10 +71,12 @@ Boards solve(const Snapshot& s, const Options& opt) {
         for (size_t i = 0; i < splits.size(); ++i) {
             SolveStats st;
             bnb_solve_split(s, splits[i], ev_board, roi_board, st,
-                            opt.node_budget_per_split, &ev_hint, &roi_hint);
+                            opt.node_budget_per_split, &ev_hint, &roi_hint,
+                            opt.dp_buckets, opt.dp_state_cap);
             b.stats.nodes += st.nodes;
             b.stats.leaves += st.leaves;
             b.stats.pruned += st.pruned;
+            b.stats.dp_pruned += st.dp_pruned;
             if (st.capped) {
                 b.stats.capped = true;
                 b.capped_splits.push_back(i);
@@ -126,10 +128,12 @@ Boards solve(const Snapshot& s, const Options& opt) {
                 while ((idx = cursor.fetch_add(1, std::memory_order_relaxed)) < splits.size()) {
                     SolveStats st;
                     bnb_solve_split(s, splits[idx], wr->ev_board, wr->roi_board, st,
-                                    opt.node_budget_per_split, &ev_hint, &roi_hint);
+                                    opt.node_budget_per_split, &ev_hint, &roi_hint,
+                                    opt.dp_buckets, opt.dp_state_cap);
                     wr->stats.nodes += st.nodes;
                     wr->stats.leaves += st.leaves;
                     wr->stats.pruned += st.pruned;
+                    wr->stats.dp_pruned += st.dp_pruned;
                     if (st.capped) {
                         wr->stats.capped = true;
                         wr->capped_splits.push_back(idx);
@@ -149,6 +153,7 @@ Boards solve(const Snapshot& s, const Options& opt) {
         b.stats.nodes += wr->stats.nodes;
         b.stats.leaves += wr->stats.leaves;
         b.stats.pruned += wr->stats.pruned;
+        b.stats.dp_pruned += wr->stats.dp_pruned;
         if (wr->stats.capped) b.stats.capped = true;
         for (size_t idx : wr->capped_splits) b.capped_splits.push_back(idx);
     }

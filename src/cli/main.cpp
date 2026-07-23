@@ -38,13 +38,16 @@ int cmd_solve(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--node-budget")) opt.node_budget_per_split = std::stoull(argv[++i]);
         else if (!std::strcmp(argv[i], "--threads")) opt.threads = std::stoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--warm")) opt.warm_start_enabled = std::stoi(argv[++i]) != 0;
+        else if (!std::strcmp(argv[i], "--dp-buckets")) opt.dp_buckets = std::stoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--dp-state-cap")) opt.dp_state_cap = std::stoll(argv[++i]);
         else if (!std::strcmp(argv[i], "--out")) out = argv[++i];
         else in = argv[i];
     }
     opt.threads = std::max(1, opt.threads);
     if (in.empty()) {
         std::cerr << "usage: tus solve <snapshot.json> [--top-k N] [--max-collections N] "
-                     "[--slots N] [--node-budget N] [--threads N] [--warm 0|1] [--out F]\n";
+                     "[--slots N] [--node-budget N] [--threads N] [--warm 0|1] "
+                     "[--dp-buckets N] [--dp-state-cap N] [--out F]\n";
         return 2;
     }
     Snapshot s = load_snapshot(in);
@@ -59,7 +62,8 @@ int cmd_solve(int argc, char** argv) {
                 {"by_roi", roi},
                 {"stats",
                  {{"nodes", b.stats.nodes}, {"leaves", b.stats.leaves},
-                  {"pruned", b.stats.pruned}, {"splits", b.splits_total},
+                  {"pruned", b.stats.pruned}, {"dp_pruned", b.stats.dp_pruned},
+                  {"splits", b.splits_total},
                   {"capped", b.stats.capped}, {"capped_splits", b.capped_splits},
                   {"wall_secs", secs}}}};
     std::ofstream(out) << doc.dump(1);

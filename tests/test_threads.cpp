@@ -75,3 +75,29 @@ TEST_CASE("multithreaded split search matches single-threaded results when board
     require_boards_identical(b1, b4);
     require_boards_identical(b1, b8);
 }
+
+TEST_CASE("multithreaded split search matches single-threaded results with the M5 DP bound "
+          "enabled (seed-fuzzed)") {
+    for (uint64_t seed = 1; seed <= 10; ++seed) {
+        SynthParams p;
+        p.seed = seed;
+        p.collections = 3;
+        p.skins_per_col = 3;
+        p.listings_per_skin = 4;
+        Snapshot s = load_snapshot_from_string(synth_snapshot_json(p).dump());
+
+        Options opt1;
+        opt1.top_k = 10;
+        opt1.max_collections = 2;
+        opt1.n_slots = 4;
+        opt1.threads = 1;
+        opt1.dp_buckets = 16;
+
+        Options opt4 = opt1;
+        opt4.threads = 4;
+
+        Boards b1 = solve(s, opt1);
+        Boards b4 = solve(s, opt4);
+        require_boards_identical(b1, b4);
+    }
+}

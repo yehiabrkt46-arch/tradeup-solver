@@ -19,6 +19,7 @@ add_library(tus_lib
   src/core/snapshot.cpp
   src/kernel/eval.cpp
   src/solver/evsteps.cpp
+  src/solver/dpbound.cpp
   src/solver/brute.cpp
   src/solver/splits.cpp
   src/solver/bnb.cpp
