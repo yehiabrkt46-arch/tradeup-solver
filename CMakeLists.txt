@@ -8,6 +8,8 @@ else()
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
+find_package(Threads REQUIRED)
+
 include(FetchContent)
 FetchContent_Declare(json URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz)
 FetchContent_Declare(Catch2 GIT_REPOSITORY https://github.com/catchorg/Catch2.git GIT_TAG v3.5.2)
@@ -24,7 +26,7 @@ add_library(tus_lib
   bench/synthgen.cpp
 )
 target_include_directories(tus_lib PUBLIC src bench ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(tus_lib PUBLIC nlohmann_json::nlohmann_json)
+target_link_libraries(tus_lib PUBLIC nlohmann_json::nlohmann_json Threads::Threads)
 
 add_executable(tus src/cli/main.cpp)
 target_link_libraries(tus PRIVATE tus_lib)

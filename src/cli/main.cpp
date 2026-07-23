@@ -1,7 +1,9 @@
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <thread>
 #include <nlohmann/json.hpp>
 #include "bench/synthgen.hpp"
 #include "core/snapshot.hpp"
@@ -28,17 +30,20 @@ json row_json(const Row& r) {
 int cmd_solve(int argc, char** argv) {
     std::string in, out = "boards.json";
     Options opt;
+    opt.threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
     for (int i = 2; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--top-k")) opt.top_k = std::stoul(argv[++i]);
         else if (!std::strcmp(argv[i], "--max-collections")) opt.max_collections = std::stoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--slots")) opt.n_slots = std::stoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--node-budget")) opt.node_budget_per_split = std::stoull(argv[++i]);
+        else if (!std::strcmp(argv[i], "--threads")) opt.threads = std::stoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--out")) out = argv[++i];
         else in = argv[i];
     }
+    opt.threads = std::max(1, opt.threads);
     if (in.empty()) {
         std::cerr << "usage: tus solve <snapshot.json> [--top-k N] [--max-collections N] "
-                     "[--slots N] [--node-budget N] [--out F]\n";
+                     "[--slots N] [--node-budget N] [--threads N] [--out F]\n";
         return 2;
     }
     Snapshot s = load_snapshot(in);

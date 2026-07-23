@@ -10,6 +10,7 @@ struct Options {
     int n_slots = kSlots;
     uint64_t node_budget_per_split = 0; // 0 = unlimited (fully exact)
     bool warm_start_enabled = true;     // seed boards with cheapest leaf per split first
+    int threads = 1;                    // split-level worker count (see solve.cpp)
 };
 
 struct Boards {

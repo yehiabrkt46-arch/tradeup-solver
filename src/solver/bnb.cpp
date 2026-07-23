@@ -43,7 +43,29 @@ struct Ctx {
     std::vector<int64_t> later_cost;    // [p] = sum over q>p of pools[q] first-need cheapest
     std::vector<double> later_norm_min; // [p] = sum over q>p of need_q * min-norm(q)
     std::vector<double> later_norm_max;
+    // Shared cross-worker floor hints (nullptr when not sharing). See CAS-max
+    // comment near cas_max_into() below for the monotonicity safety argument.
+    std::atomic<double>* ev_hint = nullptr;
+    std::atomic<double>* roi_hint = nullptr;
 };
+
+// Raises target to val if val is higher, via a lock-free CAS-max loop. Safe to
+// call from multiple threads concurrently; only ever raises the shared value
+// (never lowers it), so a racing reader that loads a stale (lower) hint just
+// prunes against a weaker-than-necessary floor for that one check — pruning
+// with a floor that is too LOW can never discard a true top-K row, only
+// under-prune (do a little extra work). It can never cause an incorrect
+// result. val itself is always an actually-achieved board floor (a k-th-best
+// key among rows already found), so it is always a safe lower bound on the
+// eventual global top-K threshold once every worker's rows are merged.
+void cas_max_into(std::atomic<double>& target, double val) {
+    double cur = target.load(std::memory_order_relaxed);
+    while (val > cur &&
+           !target.compare_exchange_weak(cur, val, std::memory_order_relaxed,
+                                          std::memory_order_relaxed)) {
+        // cur is refreshed with the latest value on failure; retry.
+    }
+}
 
 void offer_leaf(Ctx& c) {
     ++c.stats.leaves;
@@ -59,6 +81,8 @@ void offer_leaf(Ctx& c) {
     c.ev_board.offer(std::move(ev_row));
     row.key = r->roi;
     c.roi_board.offer(std::move(row));
+    if (c.ev_hint) cas_max_into(*c.ev_hint, c.ev_board.floor());
+    if (c.roi_hint) cas_max_into(*c.roi_hint, c.roi_board.floor());
 }
 
 void dfs(Ctx& c, size_t pool_i, size_t idx, int taken, int64_t cost, double norm_sum) {
@@ -90,7 +114,11 @@ void dfs(Ctx& c, size_t pool_i, size_t idx, int taken, int64_t cost, double norm
     const double ev_ub = c.steps.max_in(nd_lo, nd_hi);
     const double profit_ub = ev_ub - static_cast<double>(cost_lb);
     const double roi_ub = ev_ub / static_cast<double>(cost_lb) - 1.0;
-    if (profit_ub < c.ev_board.floor() && roi_ub < c.roi_board.floor()) {
+    double ev_floor = c.ev_board.floor();
+    if (c.ev_hint) ev_floor = std::max(ev_floor, c.ev_hint->load(std::memory_order_relaxed));
+    double roi_floor = c.roi_board.floor();
+    if (c.roi_hint) roi_floor = std::max(roi_floor, c.roi_hint->load(std::memory_order_relaxed));
+    if (profit_ub < ev_floor && roi_ub < roi_floor) {
         ++c.stats.pruned;
         return;
     }
@@ -106,8 +134,11 @@ void dfs(Ctx& c, size_t pool_i, size_t idx, int taken, int64_t cost, double norm
 } // namespace
 
 void bnb_solve_split(const Snapshot& s, const Split& split, TopK& ev_board,
-                     TopK& roi_board, SolveStats& stats, uint64_t node_budget) {
+                     TopK& roi_board, SolveStats& stats, uint64_t node_budget,
+                     std::atomic<double>* ev_hint, std::atomic<double>* roi_hint) {
     Ctx c{s, split, {}, {}, ev_board, roi_board, stats, node_budget};
+    c.ev_hint = ev_hint;
+    c.roi_hint = roi_hint;
     for (const auto& [col, cnt] : split.parts) {
         auto it = s.listings_by_col.find(col);
         if (it == s.listings_by_col.end() ||
