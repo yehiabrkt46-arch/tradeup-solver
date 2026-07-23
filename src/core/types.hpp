@@ -16,12 +16,24 @@ inline constexpr int kSlots = 10;
 // value_cents sentinel: no price evidence (vetoed/unpriced) -> contributes 0 to EV
 inline constexpr int64_t kNoValue = -1;
 
+// Blueprint mode (schema v2): a priced float cap for one input skin, drawn
+// from the engine's own candidate_floats grid (OrderCurve). See docs spec
+// 2026-07-23-tradeup-solver-m6-m7-design.md.
+struct Band {
+    double max_float = 0.0;
+    int64_t price_cents = 0;
+    int64_t evidence_n = 0;
+    double typical_float = 0.0;
+};
+
 struct Skin {
     SkinId id;
     std::string name;
     ColId collection;
     double min_float;
     double max_float;
+    std::string source_id;          // opaque passthrough (e.g. engine mhn); "" if absent
+    std::vector<Band> candidate_bands; // blueprint mode only; empty for v1 snapshots
 };
 
 struct Outcome {
@@ -46,6 +58,9 @@ struct Listing {
 struct Snapshot {
     int schema_version = 0;
     std::string source; // "real" | "synthetic"
+    std::string mode;   // "" (v1) | "blueprint" (schema v2)
+    int slots = kSlots;     // meta.slots; blueprint mode default 10
+    int max_distinct = 3;   // meta.max_distinct; blueprint mode default 3
     std::vector<Skin> inputs;
     std::vector<Outcome> outcomes;
     std::vector<Listing> listings;

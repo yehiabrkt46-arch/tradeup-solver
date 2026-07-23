@@ -16,16 +16,41 @@ const std::unordered_map<std::string, Cond>& cond_by_name() {
 
 Snapshot parse(const json& j) {
     Snapshot s;
-    s.schema_version = j.at("meta").at("schema_version").get<int>();
-    if (s.schema_version != 1) throw std::runtime_error("unsupported schema_version");
-    s.source = j.at("meta").at("source").get<std::string>();
+    const json& meta = j.at("meta");
+    s.schema_version = meta.at("schema_version").get<int>();
+    if (s.schema_version != 1 && s.schema_version != 2)
+        throw std::runtime_error("unsupported schema_version");
+    s.source = meta.at("source").get<std::string>();
+    // Blueprint mode (schema v2): distinguished by meta.mode == "blueprint",
+    // independent of the schema_version literal. Absent -> "" (v1 behavior,
+    // exactly as before). See docs spec 2026-07-23-tradeup-solver-m6-m7-design.md.
+    s.mode = meta.value("mode", std::string());
+    s.slots = meta.value("slots", kSlots);
+    s.max_distinct = meta.value("max_distinct", 3);
+    if (s.slots <= 0) throw std::runtime_error("meta.slots must be positive");
+    if (s.max_distinct <= 0) throw std::runtime_error("meta.max_distinct must be positive");
 
     for (const auto& e : j.at("inputs")) {
         Skin sk{e.at("id").get<SkinId>(), e.at("name").get<std::string>(),
                 e.at("collection_id").get<ColId>(), e.at("min_float").get<double>(),
-                e.at("max_float").get<double>()};
+                e.at("max_float").get<double>(), e.value("source_id", std::string()), {}};
         if (sk.min_float < 0.0 || sk.max_float > 1.0 || sk.min_float > sk.max_float)
             throw std::runtime_error("bad skin float range: " + sk.name);
+        if (e.contains("candidate_bands")) {
+            for (const auto& be : e.at("candidate_bands")) {
+                Band b{be.at("max_float").get<double>(), be.at("price_cents").get<int64_t>(),
+                       be.at("evidence_n").get<int64_t>(), be.at("typical_float").get<double>()};
+                if (b.max_float < sk.min_float || b.max_float > sk.max_float)
+                    throw std::runtime_error("candidate_bands max_float outside skin range: " + sk.name);
+                if (b.typical_float < sk.min_float || b.typical_float > b.max_float)
+                    throw std::runtime_error("candidate_bands typical_float out of range: " + sk.name);
+                if (b.price_cents <= 0)
+                    throw std::runtime_error("candidate_bands non-positive price_cents: " + sk.name);
+                if (b.evidence_n < 0)
+                    throw std::runtime_error("candidate_bands negative evidence_n: " + sk.name);
+                sk.candidate_bands.push_back(b);
+            }
+        }
         s.inputs.push_back(std::move(sk));
     }
     for (const auto& e : j.at("outcomes")) {
@@ -49,7 +74,10 @@ Snapshot parse(const json& j) {
         s.outcomes.push_back(std::move(o));
     }
     s.build_lookups(); // skin_by_id needed to resolve listing collections
-    for (const auto& e : j.at("listings")) {
+    // Blueprint-mode snapshots price inputs via candidate_bands, not per-listing
+    // floats, so "listings" may be omitted entirely; v1 always includes it and
+    // this changes nothing for that case.
+    for (const auto& e : j.value("listings", json::array())) {
         Listing l{e.at("id").get<int64_t>(), e.at("skin_id").get<SkinId>(), 0,
                   e.at("float_value").get<double>(), e.at("price_cents").get<int64_t>()};
         auto it = s.skin_by_id.find(l.skin);

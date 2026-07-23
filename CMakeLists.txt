@@ -18,12 +18,14 @@ FetchContent_MakeAvailable(json Catch2)
 add_library(tus_lib
   src/core/snapshot.cpp
   src/kernel/eval.cpp
+  src/kernel/bpeval.cpp
   src/solver/evsteps.cpp
   src/solver/dpbound.cpp
   src/solver/brute.cpp
   src/solver/splits.cpp
   src/solver/bnb.cpp
   src/solver/solve.cpp
+  src/solver/blueprint.cpp
   bench/synthgen.cpp
 )
 target_include_directories(tus_lib PUBLIC src bench ${CMAKE_CURRENT_SOURCE_DIR})

@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 #include "bench/synthgen.hpp"
 #include "core/snapshot.hpp"
+#include "solver/blueprint.hpp"
 #include "solver/brute.hpp"
 #include "solver/solve.hpp"
 
@@ -83,10 +84,90 @@ int cmd_gen(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--skins-per-col")) p.skins_per_col = std::stoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--listings-per-skin")) p.listings_per_skin = std::stoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--outcomes-per-col")) p.outcomes_per_col = std::stoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--mode")) p.mode = argv[++i];
+        else if (!std::strcmp(argv[i], "--bands-per-skin")) p.bands_per_skin = std::stoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--slots")) p.slots = std::stoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--max-distinct")) p.max_distinct = std::stoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--out")) out = argv[++i];
     }
     std::ofstream(out) << synth_snapshot_json(p).dump(1);
     std::cout << "wrote " << out << "\n";
+    return 0;
+}
+
+json bp_row_json(const Snapshot& s, const BpRow& r) {
+    json skins = json::array();
+    for (size_t i = 0; i < r.composition.size(); ++i) {
+        const SkinId id = r.composition[i].first;
+        const int count = r.composition[i].second;
+        const int band_idx = r.bands[i].second;
+        const Skin& sk = *s.skin_by_id.at(id);
+        const Band& b = sk.candidate_bands[static_cast<size_t>(band_idx)];
+        skins.push_back({{"skin_id", id},
+                         {"source_id", sk.source_id},
+                         {"name", sk.name},
+                         {"count", count},
+                         {"band",
+                          {{"max_float", b.max_float},
+                           {"price_cents", b.price_cents},
+                           {"evidence_n", b.evidence_n},
+                           {"typical_float", b.typical_float}}}});
+    }
+    auto scen_json = [](const BpScenario& sc) {
+        return json{{"ev_cents", sc.ev_cents},
+                    {"cost_cents", sc.cost_cents},
+                    {"profit_cents", sc.profit_cents},
+                    {"roi", sc.roi}};
+    };
+    return {{"skins", skins}, {"floor", scen_json(r.result.floor)},
+            {"upside", scen_json(r.result.upside)}};
+}
+
+int cmd_blueprint(int argc, char** argv) {
+    std::string in, out = "boards.json";
+    BpOptions opt;
+    opt.threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+    for (int i = 2; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--top-k")) opt.top_k = std::stoul(argv[++i]);
+        else if (!std::strcmp(argv[i], "--threads")) opt.threads = std::stoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--node-budget")) opt.node_budget = std::stoull(argv[++i]);
+        else if (!std::strcmp(argv[i], "--out")) out = argv[++i];
+        else in = argv[i];
+    }
+    opt.threads = std::max(1, opt.threads);
+    if (in.empty()) {
+        std::cerr << "usage: tus blueprint <snapshot.json> [--top-k N] [--threads N] "
+                     "[--node-budget N] [--out F]\n";
+        return 2;
+    }
+    Snapshot s = load_snapshot(in);
+    if (s.mode != "blueprint") {
+        std::cerr << "error: snapshot meta.mode is not \"blueprint\" (got \""
+                  << (s.mode.empty() ? "<none>" : s.mode) << "\")\n";
+        return 2;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    BpBoards b = blueprint_solve(s, opt);
+    const double secs =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    json by_profit = json::array(), by_roi = json::array();
+    for (auto& r : b.by_floor_profit) by_profit.push_back(bp_row_json(s, r));
+    for (auto& r : b.by_floor_roi) by_roi.push_back(bp_row_json(s, r));
+    json doc = {{"mode", "blueprint"},
+                {"by_floor_profit", by_profit},
+                {"by_floor_roi", by_roi},
+                {"stats",
+                 {{"eligible_skins", b.stats.eligible_skins},
+                  {"compositions", b.stats.compositions},
+                  {"fills", b.stats.fills},
+                  {"capped", b.stats.capped},
+                  {"threads", opt.threads},
+                  {"wall_secs", secs}}}};
+    std::ofstream(out) << doc.dump(1);
+    std::cout << "eligible_skins=" << b.stats.eligible_skins
+              << " compositions=" << b.stats.compositions << " fills=" << b.stats.fills
+              << " wall=" << secs << "s" << (b.stats.capped ? " [CAPPED — NOT EXACT]" : " [exact]")
+              << "\n";
     return 0;
 }
 
@@ -128,13 +209,14 @@ int cmd_verify(int argc, char** argv) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: tus <solve|gen|verify> ...\n";
+        std::cerr << "usage: tus <solve|gen|verify|blueprint> ...\n";
         return 2;
     }
     try {
         if (!std::strcmp(argv[1], "solve")) return cmd_solve(argc, argv);
         if (!std::strcmp(argv[1], "gen")) return cmd_gen(argc, argv);
         if (!std::strcmp(argv[1], "verify")) return cmd_verify(argc, argv);
+        if (!std::strcmp(argv[1], "blueprint")) return cmd_blueprint(argc, argv);
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";
         return 1;
