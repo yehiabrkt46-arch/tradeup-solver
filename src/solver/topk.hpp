@@ -32,6 +32,18 @@ class TopK {
     }
 
     void offer(Row r) {
+        // Same combo may be offered more than once (e.g. warm-start's pre-seeded
+        // leaf is later rediscovered by the split's own search). Dedupe by
+        // listing_ids so it never occupies two slots on the board.
+        for (auto& existing : rows_) {
+            if (existing.listing_ids == r.listing_ids) {
+                if (row_better(r, existing)) {
+                    existing = std::move(r);
+                    recompute_worst();
+                }
+                return;
+            }
+        }
         if (rows_.size() < k_) {
             rows_.push_back(std::move(r));
             recompute_worst();

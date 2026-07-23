@@ -9,6 +9,7 @@ struct Options {
     int max_collections = 3;
     int n_slots = kSlots;
     uint64_t node_budget_per_split = 0; // 0 = unlimited (fully exact)
+    bool warm_start_enabled = true;     // seed boards with cheapest leaf per split first
 };
 
 struct Boards {
@@ -18,6 +19,13 @@ struct Boards {
     size_t splits_total = 0;
     std::vector<size_t> capped_splits; // enumeration-order indices (honesty guard)
 };
+
+// Offer the cheapest feasible combo of every split to both boards before any
+// search runs, raising the floors so pruning starts against realistic bounds.
+// Skips infeasible splits exactly like bnb_solve_split does (missing
+// collection, too few listings, empty outcomes). Never changes final results.
+void warm_start(const Snapshot& s, const std::vector<Split>& splits, TopK& ev_board,
+                TopK& roi_board);
 
 Boards solve(const Snapshot& s, const Options& opt);
 
