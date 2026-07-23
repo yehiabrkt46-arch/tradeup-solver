@@ -13,6 +13,7 @@ struct Options {
     int threads = 1;                    // split-level worker count (see solve.cpp)
     int dp_buckets = 0;                 // 0 = off; M5 DP-grid completion bound bucket count
     int64_t dp_state_cap = 64000000;    // per-split memory guard for DP cubes (see bnb.hpp)
+    double dp_trigger = 0.25;           // M5: per-node margin gate for the DP check (see bnb.hpp)
 };
 
 struct Boards {

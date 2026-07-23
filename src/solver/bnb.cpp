@@ -8,6 +8,7 @@
 // still hide an equal-key leaf that wins the lexicographic tie-break.
 #include "solver/bnb.hpp"
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 #include "kernel/eval.hpp"
 #include "kernel/floatmath.hpp"
@@ -54,6 +55,7 @@ struct Ctx {
     // it entirely (M2 bound only, byte-for-byte the pre-M5 behavior).
     int dp_B = 0;
     double dp_delta = 0.0;
+    double dp_trigger = 0.25;                   // see near_margin() below
     std::vector<char> pool_has_dp;              // per pool: full DpCube built?
     std::vector<DpCube> pool_cube;               // valid only where pool_has_dp[p]
     // suffix_S[p] = combined bound (min-plus convolved) for pools p+1..end,
@@ -62,7 +64,41 @@ struct Ctx {
     // C = R directly (no later pools => nothing to convolve with; see the
     // "last pool: S = identity element -> C[.] = R[.]" note in dfs()).
     std::vector<std::vector<int64_t>> suffix_S;
+    // Reused per-node scratch buffers for the DP check (avoids a heap
+    // allocation in dp_row/minplus_conv_optimistic on every single dfs node
+    // that reaches the gate -- measured as a large share of the always-on
+    // M5 slowdown; see near_margin()/dp_trigger above for the gate itself).
+    std::vector<int64_t> dp_scratch_R;
+    std::vector<int64_t> dp_scratch_C;
 };
+
+// Should the (expensive, O(B^2)-per-node) DP-grid check run at this node?
+// Only meaningful once the M2 bound has already failed to prune (i.e. at
+// least one of profit_ub >= ev_floor or roi_ub >= roi_floor holds -- that is
+// what "not pruned" means). We only look at margin on the metric(s) that
+// are ACTUALLY keeping the node alive (ub >= floor): a metric that already
+// failed (ub < floor) has no bearing on whether DP might additionally push
+// the other, still-passing metric below its floor, and folding it into an
+// unconditional two-sided comparison would make dp_trigger=0 sometimes still
+// trigger (whenever the failing metric's own margin happens to be negative
+// enough), breaking the intended "0 = never, huge = always" contract.
+//
+// EXACTNESS: this function only decides whether to attempt an extra prune;
+// returning false just means "run fewer prune attempts this node," which can
+// never discard a true top-K row (see the dp_trigger doc comment on
+// bnb_solve_split in bnb.hpp) -- it can only make the search do more
+// (unnecessary) work, never produce a wrong answer.
+bool near_margin(double profit_ub, double ev_floor, double roi_ub, double roi_floor,
+                 double dp_trigger) {
+    bool near = false;
+    if (profit_ub >= ev_floor) {
+        near = near || (profit_ub - ev_floor) < dp_trigger * std::max(1.0, std::fabs(ev_floor));
+    }
+    if (roi_ub >= roi_floor) {
+        near = near || (roi_ub - roi_floor) < dp_trigger * std::max(0.01, std::fabs(roi_floor));
+    }
+    return near;
+}
 
 // Row for pool q at (idx=0, k=need) -- i.e. "commit to filling this pool
 // entirely" -- used only when building suffix_S. Real DP row when the pool
@@ -159,17 +195,21 @@ void dfs(Ctx& c, size_t pool_i, size_t idx, int taken, int64_t cost, double norm
     // the identity element), so C = R directly rather than going through a
     // generic conv-with-identity call (which would needlessly widen by one
     // bucket for no reason -- see dpbound_test's pinned note on this).
-    if (c.dp_B > 0) {
-        const std::vector<int64_t> R =
-            c.pool_has_dp[pool_i]
-                ? dp_row(c.pool_cube[pool_i], static_cast<int>(idx), remaining_here)
-                : dp_pseudo_row(p.cheapest_from(idx, remaining_here),
-                                remaining_here * p.sfx_min_norm[idx],
-                                remaining_here * p.sfx_max_norm[idx], c.dp_delta, c.dp_B);
-        const std::vector<int64_t> C = (pool_i + 1 == c.pools.size())
-            ? R
-            : minplus_conv_optimistic(R, c.suffix_S[pool_i], c.dp_B);
-        const DpBoundResult dp = dp_bound_at(C, norm_sum, c.dp_delta, c.total_slots, cost, c.steps);
+    if (c.dp_B > 0 && near_margin(profit_ub, ev_floor, roi_ub, roi_floor, c.dp_trigger)) {
+        std::vector<int64_t>& R = c.dp_scratch_R;
+        if (c.pool_has_dp[pool_i]) {
+            dp_row_into(c.pool_cube[pool_i], static_cast<int>(idx), remaining_here, R);
+        } else {
+            dp_pseudo_row_into(p.cheapest_from(idx, remaining_here),
+                               remaining_here * p.sfx_min_norm[idx],
+                               remaining_here * p.sfx_max_norm[idx], c.dp_delta, c.dp_B, R);
+        }
+        const std::vector<int64_t>* C = &R;
+        if (pool_i + 1 != c.pools.size()) {
+            minplus_conv_optimistic_into(R, c.suffix_S[pool_i], c.dp_B, c.dp_scratch_C);
+            C = &c.dp_scratch_C;
+        }
+        const DpBoundResult dp = dp_bound_at(*C, norm_sum, c.dp_delta, c.total_slots, cost, c.steps);
         if (dp.profit_ub < ev_floor && dp.roi_ub < roi_floor) {
             ++c.stats.dp_pruned;
             ++c.stats.pruned;
@@ -190,10 +230,11 @@ void dfs(Ctx& c, size_t pool_i, size_t idx, int taken, int64_t cost, double norm
 void bnb_solve_split(const Snapshot& s, const Split& split, TopK& ev_board,
                      TopK& roi_board, SolveStats& stats, uint64_t node_budget,
                      std::atomic<double>* ev_hint, std::atomic<double>* roi_hint,
-                     int dp_buckets, int64_t dp_state_cap) {
+                     int dp_buckets, int64_t dp_state_cap, double dp_trigger) {
     Ctx c{s, split, {}, {}, ev_board, roi_board, stats, node_budget};
     c.ev_hint = ev_hint;
     c.roi_hint = roi_hint;
+    c.dp_trigger = dp_trigger;
     for (const auto& [col, cnt] : split.parts) {
         auto it = s.listings_by_col.find(col);
         if (it == s.listings_by_col.end() ||

@@ -72,7 +72,7 @@ Boards solve(const Snapshot& s, const Options& opt) {
             SolveStats st;
             bnb_solve_split(s, splits[i], ev_board, roi_board, st,
                             opt.node_budget_per_split, &ev_hint, &roi_hint,
-                            opt.dp_buckets, opt.dp_state_cap);
+                            opt.dp_buckets, opt.dp_state_cap, opt.dp_trigger);
             b.stats.nodes += st.nodes;
             b.stats.leaves += st.leaves;
             b.stats.pruned += st.pruned;
@@ -129,7 +129,7 @@ Boards solve(const Snapshot& s, const Options& opt) {
                     SolveStats st;
                     bnb_solve_split(s, splits[idx], wr->ev_board, wr->roi_board, st,
                                     opt.node_budget_per_split, &ev_hint, &roi_hint,
-                                    opt.dp_buckets, opt.dp_state_cap);
+                                    opt.dp_buckets, opt.dp_state_cap, opt.dp_trigger);
                     wr->stats.nodes += st.nodes;
                     wr->stats.leaves += st.leaves;
                     wr->stats.pruned += st.pruned;

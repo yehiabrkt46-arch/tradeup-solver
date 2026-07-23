@@ -38,6 +38,14 @@ DpCube build_dp_cube(const std::vector<int64_t>& price, const std::vector<double
 // D[i][k][.] as a fresh B-length vector (a "row").
 std::vector<int64_t> dp_row(const DpCube& cube, int i, int k);
 
+// Same as dp_row but writes into a caller-owned buffer (resized to cube.B if
+// needed) instead of allocating a fresh vector every call. Used on the hot
+// per-node dfs path (see bnb.cpp) where dp_row's per-call heap allocation was
+// a measurable share of the M5 always-on slowdown; dp_row itself is kept for
+// the once-per-split suffix_S setup and existing tests, and just forwards to
+// this.
+void dp_row_into(const DpCube& cube, int i, int k, std::vector<int64_t>& out);
+
 // A single-cost "pseudo row": `cost` (a valid lower bound regardless of
 // norm-sum, e.g. a cheapest-k price) written into every bucket whose range
 // intersects [lo, hi], +inf elsewhere. Used for pools that didn't get a full
@@ -47,12 +55,21 @@ std::vector<int64_t> dp_row(const DpCube& cube, int i, int k);
 // DP-row form.
 std::vector<int64_t> dp_pseudo_row(int64_t cost, double lo, double hi, double delta, int B);
 
+// Scratch-buffer version of dp_pseudo_row (see dp_row_into's comment).
+void dp_pseudo_row_into(int64_t cost, double lo, double hi, double delta, int B,
+                        std::vector<int64_t>& out);
+
 // Optimistic (widen-both-buckets) min-plus convolution of two B-length rows
 // over the bucket axis. See dpbound.cpp for why writing into both b1+b2 and
 // b1+b2+1 (clamped to B-1) keeps the result an admissible (possibly loose)
 // lower bound.
 std::vector<int64_t> minplus_conv_optimistic(const std::vector<int64_t>& a,
                                               const std::vector<int64_t>& b, int B);
+
+// Scratch-buffer version of minplus_conv_optimistic (see dp_row_into's
+// comment). `out` must not alias `a` or `b`.
+void minplus_conv_optimistic_into(const std::vector<int64_t>& a, const std::vector<int64_t>& b,
+                                  int B, std::vector<int64_t>& out);
 
 struct DpBoundResult {
     double profit_ub;

@@ -40,6 +40,7 @@ int cmd_solve(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--warm")) opt.warm_start_enabled = std::stoi(argv[++i]) != 0;
         else if (!std::strcmp(argv[i], "--dp-buckets")) opt.dp_buckets = std::stoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--dp-state-cap")) opt.dp_state_cap = std::stoll(argv[++i]);
+        else if (!std::strcmp(argv[i], "--dp-trigger")) opt.dp_trigger = std::stod(argv[++i]);
         else if (!std::strcmp(argv[i], "--out")) out = argv[++i];
         else in = argv[i];
     }
@@ -47,7 +48,7 @@ int cmd_solve(int argc, char** argv) {
     if (in.empty()) {
         std::cerr << "usage: tus solve <snapshot.json> [--top-k N] [--max-collections N] "
                      "[--slots N] [--node-budget N] [--threads N] [--warm 0|1] "
-                     "[--dp-buckets N] [--dp-state-cap N] [--out F]\n";
+                     "[--dp-buckets N] [--dp-state-cap N] [--dp-trigger X] [--out F]\n";
         return 2;
     }
     Snapshot s = load_snapshot(in);

@@ -134,25 +134,36 @@ DpCube build_dp_cube(const std::vector<int64_t>& price, const std::vector<double
     return cube;
 }
 
+void dp_row_into(const DpCube& cube, int i, int k, std::vector<int64_t>& out) {
+    out.resize(static_cast<size_t>(cube.B));
+    for (int b = 0; b < cube.B; ++b) out[static_cast<size_t>(b)] = cube.at(i, k, b);
+}
+
 std::vector<int64_t> dp_row(const DpCube& cube, int i, int k) {
-    std::vector<int64_t> row(static_cast<size_t>(cube.B));
-    for (int b = 0; b < cube.B; ++b) row[static_cast<size_t>(b)] = cube.at(i, k, b);
+    std::vector<int64_t> row;
+    dp_row_into(cube, i, k, row);
     return row;
 }
 
-std::vector<int64_t> dp_pseudo_row(int64_t cost, double lo, double hi, double delta, int B) {
-    std::vector<int64_t> row(static_cast<size_t>(B), kDpInf);
+void dp_pseudo_row_into(int64_t cost, double lo, double hi, double delta, int B,
+                        std::vector<int64_t>& out) {
+    out.assign(static_cast<size_t>(B), kDpInf);
     if (lo > hi) std::swap(lo, hi);
     const int b_lo = dp_bucket_of(lo, delta, B);
     const int b_hi = dp_bucket_of(hi, delta, B);
     for (int b = b_lo; b <= b_hi; ++b)
-        if (cost < row[static_cast<size_t>(b)]) row[static_cast<size_t>(b)] = cost;
+        if (cost < out[static_cast<size_t>(b)]) out[static_cast<size_t>(b)] = cost;
+}
+
+std::vector<int64_t> dp_pseudo_row(int64_t cost, double lo, double hi, double delta, int B) {
+    std::vector<int64_t> row;
+    dp_pseudo_row_into(cost, lo, hi, delta, B, row);
     return row;
 }
 
-std::vector<int64_t> minplus_conv_optimistic(const std::vector<int64_t>& a,
-                                              const std::vector<int64_t>& b, int B) {
-    std::vector<int64_t> out(static_cast<size_t>(B), kDpInf);
+void minplus_conv_optimistic_into(const std::vector<int64_t>& a, const std::vector<int64_t>& b,
+                                  int B, std::vector<int64_t>& out) {
+    out.assign(static_cast<size_t>(B), kDpInf);
     for (int b1 = 0; b1 < B; ++b1) {
         const int64_t av = a[static_cast<size_t>(b1)];
         if (av >= kDpInf) continue;
@@ -170,6 +181,12 @@ std::vector<int64_t> minplus_conv_optimistic(const std::vector<int64_t>& a,
             if (cand < o2) o2 = cand;
         }
     }
+}
+
+std::vector<int64_t> minplus_conv_optimistic(const std::vector<int64_t>& a,
+                                              const std::vector<int64_t>& b, int B) {
+    std::vector<int64_t> out;
+    minplus_conv_optimistic_into(a, b, B, out);
     return out;
 }
 

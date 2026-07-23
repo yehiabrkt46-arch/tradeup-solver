@@ -21,7 +21,8 @@ import sys
 import tempfile
 
 
-def run_one(exe, snapshot, threads, warm, node_budget, top_k, max_collections, slots):
+def run_one(exe, snapshot, threads, warm, node_budget, top_k, max_collections, slots,
+            dp_buckets=None, dp_state_cap=None, dp_trigger=None):
     with tempfile.TemporaryDirectory() as td:
         out_path = os.path.join(td, "out.json")
         cmd = [exe, "solve", snapshot,
@@ -34,7 +35,21 @@ def run_one(exe, snapshot, threads, warm, node_budget, top_k, max_collections, s
             cmd += ["--slots", str(slots)]
         if node_budget is not None:
             cmd += ["--node-budget", str(node_budget)]
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if dp_buckets is not None:
+            cmd += ["--dp-buckets", str(dp_buckets)]
+        if dp_state_cap is not None:
+            cmd += ["--dp-state-cap", str(dp_state_cap)]
+        if dp_trigger is not None:
+            cmd += ["--dp-trigger", str(dp_trigger)]
+        popen_kwargs = {}
+        if os.name == "nt":
+            # Keep the user's machine responsive: run the solver at
+            # below-normal priority (wall-clock numbers are still valid --
+            # nodes/dp_pruned/capped are priority-independent, and wall time
+            # is reported here as "measured at below-normal priority on a
+            # shared interactive machine").
+            popen_kwargs["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS
+        proc = subprocess.run(cmd, capture_output=True, text=True, **popen_kwargs)
         if proc.returncode != 0:
             raise RuntimeError(
                 f"tus solve failed (rc={proc.returncode}) for {snapshot}: "
@@ -66,12 +81,19 @@ def main():
     ap.add_argument("--top-k", type=int, default=50, help="passthrough --top-k")
     ap.add_argument("--max-collections", type=int, default=2, help="passthrough --max-collections")
     ap.add_argument("--slots", type=int, default=None, help="passthrough --slots")
+    ap.add_argument("--dp-buckets", default=None,
+                    help="comma-separated dp-buckets values, e.g. 0,64,128,256 "
+                         "(passthrough --dp-buckets; omit to leave solver default)")
+    ap.add_argument("--dp-state-cap", type=int, default=None, help="passthrough --dp-state-cap")
+    ap.add_argument("--dp-trigger", type=float, default=None, help="passthrough --dp-trigger")
     ap.add_argument("--exe", default=os.path.join("build", "Release", "tus.exe"),
                     help="path to tus(.exe) binary")
     args = ap.parse_args()
 
     threads_list = [int(t) for t in args.threads.split(",")]
     warm_list = [w.strip() not in ("0", "false", "False") for w in args.warm.split(",")]
+    dp_buckets_list = ([int(b) for b in args.dp_buckets.split(",")]
+                        if args.dp_buckets is not None else [None])
 
     if not os.path.exists(args.exe):
         print(f"error: solver binary not found at {args.exe} (build it first)", file=sys.stderr)
@@ -82,30 +104,42 @@ def main():
         name = os.path.splitext(os.path.basename(snapshot))[0]
         for threads in threads_list:
             for warm in warm_list:
-                print(f"# running {name} threads={threads} warm={int(warm)} ...",
-                      file=sys.stderr)
-                stats = run_one(args.exe, snapshot, threads, warm, args.node_budget,
-                                 args.top_k, args.max_collections, args.slots)
-                nodes = stats["nodes"]
-                wall = stats["wall_secs"]
-                capped = bool(stats["capped"])
-                rows.append({
-                    "snapshot": name,
-                    "threads": threads,
-                    "warm": "on" if warm else "off",
-                    "nodes": nodes,
-                    "rate": fmt_rate(nodes, wall),
-                    "wall": wall,
-                    "capped": capped,
-                })
+                for dp_buckets in dp_buckets_list:
+                    print(f"# running {name} threads={threads} warm={int(warm)} "
+                          f"dp_buckets={dp_buckets} ...", file=sys.stderr)
+                    stats = run_one(args.exe, snapshot, threads, warm, args.node_budget,
+                                     args.top_k, args.max_collections, args.slots,
+                                     dp_buckets, args.dp_state_cap, args.dp_trigger)
+                    nodes = stats["nodes"]
+                    wall = stats["wall_secs"]
+                    capped = bool(stats["capped"])
+                    rows.append({
+                        "snapshot": name,
+                        "threads": threads,
+                        "warm": "on" if warm else "off",
+                        "dp_buckets": dp_buckets,
+                        "nodes": nodes,
+                        "dp_pruned": stats.get("dp_pruned", 0),
+                        "rate": fmt_rate(nodes, wall),
+                        "wall": wall,
+                        "capped": capped,
+                    })
 
     print()
-    print("| snapshot | threads | warm | nodes | nodes/s | wall (s) | capped |")
-    print("|---|---|---|---|---|---|---|")
-    for r in rows:
-        cap = "[CAPPED — NOT EXACT]" if r["capped"] else "exact"
-        print(f"| {r['snapshot']} | {r['threads']} | {r['warm']} | {r['nodes']:,} | "
-              f"{r['rate']} | {r['wall']:.2f} | {cap} |")
+    if args.dp_buckets is not None:
+        print("| snapshot | threads | warm | dp_buckets | nodes | dp_pruned | nodes/s | wall (s) | capped |")
+        print("|---|---|---|---|---|---|---|---|---|")
+        for r in rows:
+            cap = "[CAPPED — NOT EXACT]" if r["capped"] else "exact"
+            print(f"| {r['snapshot']} | {r['threads']} | {r['warm']} | {r['dp_buckets']} | "
+                  f"{r['nodes']:,} | {r['dp_pruned']:,} | {r['rate']} | {r['wall']:.2f} | {cap} |")
+    else:
+        print("| snapshot | threads | warm | nodes | nodes/s | wall (s) | capped |")
+        print("|---|---|---|---|---|---|---|")
+        for r in rows:
+            cap = "[CAPPED — NOT EXACT]" if r["capped"] else "exact"
+            print(f"| {r['snapshot']} | {r['threads']} | {r['warm']} | {r['nodes']:,} | "
+                  f"{r['rate']} | {r['wall']:.2f} | {cap} |")
     return 0
 
 
